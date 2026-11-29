@@ -30,6 +30,7 @@ export interface Product {
   tag?: string;
   description?: string;
   isAvailable?: boolean;
+  imageUri?: string; // local file URI atau asset URI
 }
 
 export interface CartModifier {

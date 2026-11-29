@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import {
   Alert,
   FlatList,
+  Image,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -10,6 +12,8 @@ import {
   View,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system/legacy';
 import { usePosStore } from '../store/usePosStore';
 import { COLORS } from '../constants/theme';
 import { Product } from '../types';
@@ -39,6 +43,57 @@ export const CustomMenuScreen: React.FC = () => {
   const [strongPrice, setStrongPrice] = useState('');
   const [tag, setTag] = useState('');
   const [description, setDescription] = useState('');
+  const [imageUri, setImageUri] = useState<string | undefined>(undefined);
+
+  // ─── Image Picker ────────────────────────────────────────────────────────────
+  const handlePickImage = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      // Coba kamera sebagai fallback
+      const camPerm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!camPerm.granted) {
+        Alert.alert('Izin Diperlukan', 'Izinkan akses galeri atau kamera untuk memilih foto menu.');
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+      });
+      if (!result.canceled && result.assets[0]) {
+        await saveImageLocally(result.assets[0].uri);
+      }
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.7,
+    });
+    if (!result.canceled && result.assets[0]) {
+      await saveImageLocally(result.assets[0].uri);
+    }
+  };
+
+  const saveImageLocally = async (uri: string) => {
+    try {
+      // Simpan ke folder permanen aplikasi
+      const dir = FileSystem.documentDirectory + 'menu_images/';
+      const dirInfo = await FileSystem.getInfoAsync(dir);
+      if (!dirInfo.exists) {
+        await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+      }
+      const fileName = `menu_${Date.now()}.jpg`;
+      const destUri = dir + fileName;
+      await FileSystem.copyAsync({ from: uri, to: destUri });
+      setImageUri(destUri);
+    } catch {
+      setImageUri(uri); // fallback pakai URI asli
+    }
+  };
 
   // Owner PIN check modal for Karyawan
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
@@ -92,6 +147,7 @@ export const CustomMenuScreen: React.FC = () => {
       setStrongPrice('');
       setTag('');
       setDescription('');
+      setImageUri(undefined);
       setIsAddModalOpen(true);
     });
   };
@@ -116,6 +172,7 @@ export const CustomMenuScreen: React.FC = () => {
       strongPrice: numStrongPrice,
       tag: tag.trim() || undefined,
       description: description.trim() || undefined,
+      imageUri: imageUri || undefined,
     });
 
     setIsAddModalOpen(false);
@@ -133,6 +190,7 @@ export const CustomMenuScreen: React.FC = () => {
       setStrongPrice(prod.strongPrice ? prod.strongPrice.toString() : '');
       setTag(prod.tag || '');
       setDescription(prod.description || '');
+      setImageUri(prod.imageUri || undefined);
     });
   };
 
@@ -152,6 +210,7 @@ export const CustomMenuScreen: React.FC = () => {
       strongPrice: numStrongPrice,
       tag: tag.trim() || undefined,
       description: description.trim() || undefined,
+      imageUri: imageUri || undefined,
     });
 
     setEditingProduct(null);
@@ -282,6 +341,14 @@ export const CustomMenuScreen: React.FC = () => {
           const isAvail = item.isAvailable !== false;
           return (
             <View style={[styles.productCard, !isAvail && styles.productCardDisabled]}>
+              {/* Thumbnail gambar menu */}
+              {item.imageUri ? (
+                <Image source={{ uri: item.imageUri }} style={styles.cardThumb} />
+              ) : (
+                <View style={styles.cardThumbPlaceholder}>
+                  <MaterialCommunityIcons name="coffee" size={22} color={COLORS.muted} />
+                </View>
+              )}
               <View style={styles.cardHeader}>
                 <View style={styles.skuBadge}>
                   <Text style={styles.skuText}>{item.sku}</Text>
@@ -350,7 +417,7 @@ export const CustomMenuScreen: React.FC = () => {
       {/* Modal Tambah / Edit Menu */}
       <Modal visible={isAddModalOpen || editingProduct !== null} transparent animationType="fade">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
+          <View style={[styles.modalContainer, { maxHeight: '90%' }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
                 {editingProduct ? 'Ubah Detail Menu' : 'Tambah Menu Baru'}
@@ -365,6 +432,7 @@ export const CustomMenuScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
+            <ScrollView showsVerticalScrollIndicator={false}>
             <View style={styles.formRow}>
               <View style={{ flex: 2 }}>
                 <Text style={styles.formLabel}>Nama Menu *</Text>
@@ -487,7 +555,29 @@ export const CustomMenuScreen: React.FC = () => {
               />
             </View>
 
+            {/* Foto Menu */}
+            <View style={{ marginBottom: 16 }}>
+              <Text style={styles.formLabel}>Foto Menu (opsional)</Text>
+              <TouchableOpacity style={styles.imgPickerBtn} onPress={handlePickImage}>
+                {imageUri ? (
+                  <Image source={{ uri: imageUri }} style={styles.imgPreview} />
+                ) : (
+                  <View style={styles.imgPlaceholder}>
+                    <MaterialCommunityIcons name="camera-plus" size={28} color={COLORS.muted} />
+                    <Text style={styles.imgPlaceholderText}>Pilih Foto dari Galeri / Kamera</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+              {imageUri && (
+                <TouchableOpacity onPress={() => setImageUri(undefined)} style={styles.imgRemoveBtn}>
+                  <MaterialCommunityIcons name="close-circle" size={16} color="#DC2626" />
+                  <Text style={styles.imgRemoveText}>Hapus Foto</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
             {/* Modal CTA Buttons */}
+            </ScrollView>
             <View style={styles.modalBtnRow}>
               <TouchableOpacity
                 style={styles.btnModalCancel}
@@ -697,9 +787,21 @@ const styles = StyleSheet.create({
   productCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
-    padding: 12,
+    overflow: 'hidden',
     borderWidth: 1,
     borderColor: COLORS.border,
+  },
+  cardThumb: {
+    width: '100%',
+    height: 90,
+    resizeMode: 'cover',
+  },
+  cardThumbPlaceholder: {
+    width: '100%',
+    height: 60,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   productCardDisabled: {
     opacity: 0.6,
@@ -708,6 +810,8 @@ const styles = StyleSheet.create({
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    padding: 12,
+    paddingTop: 8,
   },
   skuBadge: {
     width: 38,
@@ -954,5 +1058,42 @@ const styles = StyleSheet.create({
     letterSpacing: 10,
     marginBottom: 16,
     color: COLORS.darkRoast,
+  },
+
+  // Image picker styles
+  imgPickerBtn: {
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+    borderStyle: 'dashed',
+    overflow: 'hidden',
+    backgroundColor: '#F9FAFB',
+  },
+  imgPreview: {
+    width: '100%',
+    height: 140,
+    resizeMode: 'cover',
+  },
+  imgPlaceholder: {
+    height: 100,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  imgPlaceholderText: {
+    fontSize: 11,
+    color: COLORS.muted,
+    textAlign: 'center',
+  },
+  imgRemoveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  imgRemoveText: {
+    fontSize: 11,
+    color: '#DC2626',
+    fontWeight: '600',
   },
 });

@@ -1,46 +1,39 @@
 /**
  * sheetsSync.ts
- * Kirim data rekap transaksi ke Google Sheets via Apps Script Web App.
+ * Export rekapitulasi transaksi ke file CSV/Excel (.csv) lalu share via WA/Download.
+ * File disimpan di folder Documents aplikasi agar bisa diakses Google Sheets offline.
  *
- * SETUP (sekali oleh owner):
- * 1. Buka https://sheets.new → buat spreadsheet "Three Coffee POS"
- * 2. Extensions > Apps Script → paste kode di bawah → Deploy as Web App (Anyone)
- * 3. Copy URL deploy → paste ke SHEETS_WEBHOOK_URL di bawah
+ * CARA PAKAI:
+ * 1. Tap "Export Rekap" di Shift Report → pilih format
+ * 2. File CSV terbuat di storage → share via WA, Gmail, Drive, dll
+ * 3. Buka di Google Sheets: Sheets > Impor > Upload CSV
  *
- * Apps Script code:
- * ---
- * function doPost(e) {
- *   const data = JSON.parse(e.postData.contents);
- *   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Rekap') ||
- *                 SpreadsheetApp.getActiveSpreadsheet().insertSheet('Rekap');
- *   if (sheet.getLastRow() === 0) {
- *     sheet.appendRow(['Waktu','No Transaksi','Kasir','Meja','Jenis','Total','Metode Bayar','Items']);
- *   }
- *   data.rows.forEach(r => sheet.appendRow(r));
- *   return ContentService.createTextOutput(JSON.stringify({ok:true})).setMimeType(ContentService.MimeType.JSON);
- * }
- * ---
+ * Untuk integrasi live Google Sheets, pemilik cukup:
+ * - Import CSV sekali pakai (tidak perlu coding)
+ * - Atau gunakan Google Drive app di HP: upload file CSV → Sheets otomatis bisa buka
  */
 
-import { Alert, Linking } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+import { Alert } from 'react-native';
 import { Order, ShiftData } from '../types';
 
-// Ganti dengan URL deploy Apps Script milik owner
-// Contoh: 'https://script.google.com/macros/s/AKfyc.../exec'
-export const SHEETS_WEBHOOK_URL = 'https://script.google.com/macros/s/YOUR_SCRIPT_ID/exec';
+// ─── CSV Builder ───────────────────────────────────────────────────────────────
 
-export interface SheetsRow {
-  waktu: string;
-  noTrx: string;
-  kasir: string;
-  meja: string;
-  jenis: string;
-  total: number;
-  metodeBayar: string;
-  items: string;
+function escapeCsv(val: string | number): string {
+  const str = String(val);
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
 }
 
-/** Konversi satu Order ke row spreadsheet */
+function buildCsvRow(cols: (string | number)[]): string {
+  return cols.map(escapeCsv).join(',');
+}
+
+// ─── Data Builders ─────────────────────────────────────────────────────────────
+
 export function orderToRow(order: Order): (string | number)[] {
   const items = order.items
     .map((i) => `${i.quantity}x ${i.product.name}`)
@@ -57,80 +50,122 @@ export function orderToRow(order: Order): (string | number)[] {
   ];
 }
 
-/** Konversi shift summary ke row */
-export function shiftToSummaryRow(shift: ShiftData): (string | number)[] {
-  const totalOmset = shift.cashSales + shift.qrisSales + shift.bankTransferSales;
-  return [
-    `SHIFT ${shift.shiftId}`,
-    '--- RINGKASAN SHIFT ---',
-    shift.cashierName,
-    '-',
-    '-',
-    totalOmset,
-    `Tunai:${shift.cashSales} | QRIS:${shift.qrisSales} | Transfer:${shift.bankTransferSales}`,
-    `Total Trx: ${shift.totalTransactions} | Items Terjual: ${shift.totalItemsSold}`,
-  ];
+export function buildTransactionsCsv(orders: Order[]): string {
+  const header = buildCsvRow([
+    'Waktu', 'No Transaksi', 'Kasir', 'Meja', 'Jenis', 'Total (Rp)', 'Metode Bayar', 'Items',
+  ]);
+  const rows = orders.map((o) => buildCsvRow(orderToRow(o)));
+  return [header, ...rows].join('\r\n');
 }
 
-/** Kirim baris rekap ke Google Sheets via webhook */
-export async function syncToSheets(
+export function buildShiftSummaryCsv(shift: ShiftData, orders: Order[]): string {
+  const now = new Date().toLocaleString('id-ID');
+  const totalOmset = shift.cashSales + shift.qrisSales + shift.bankTransferSales;
+  const totalCashOut = shift.cashMovements
+    .filter((m) => m.type === 'CASH_OUT')
+    .reduce((s, m) => s + m.amount, 0);
+  const totalCashInExtra = shift.cashMovements
+    .filter((m) => m.type === 'CASH_IN')
+    .reduce((s, m) => s + m.amount, 0);
+
+  const lines: string[] = [
+    '=== REKAPITULASI SHIFT - THREE COFFEE ===',
+    '',
+    buildCsvRow(['Shift ID', shift.shiftId]),
+    buildCsvRow(['Kasir', shift.cashierName]),
+    buildCsvRow(['Dibuka', shift.openedAt]),
+    buildCsvRow(['Dicetak', now]),
+    '',
+    '--- RINGKASAN PENJUALAN ---',
+    buildCsvRow(['Total Omset (Rp)', totalOmset]),
+    buildCsvRow(['Penjualan Cash (Rp)', shift.cashSales]),
+    buildCsvRow(['Penjualan QRIS (Rp)', shift.qrisSales]),
+    buildCsvRow(['Penjualan Transfer (Rp)', shift.bankTransferSales]),
+    buildCsvRow(['Total Transaksi', shift.totalTransactions]),
+    buildCsvRow(['Total Item Terjual', shift.totalItemsSold]),
+    '',
+    '--- KAS ---',
+    buildCsvRow(['Modal Awal (Rp)', shift.openingCashFloat]),
+    buildCsvRow(['Pemasukan Tambahan (Rp)', totalCashInExtra]),
+    buildCsvRow(['Pengeluaran (Rp)', totalCashOut]),
+    buildCsvRow(['Estimasi Kas (Rp)', shift.openingCashFloat + shift.cashSales + totalCashInExtra - totalCashOut]),
+    '',
+    '--- MUTASI KAS ---',
+    buildCsvRow(['Waktu', 'Jenis', 'Kategori', 'Nominal (Rp)', 'Keterangan']),
+    ...shift.cashMovements.map((m) =>
+      buildCsvRow([m.timestamp, m.type, m.category, m.amount, m.note])
+    ),
+    '',
+    '--- DETAIL TRANSAKSI ---',
+    buildCsvRow(['Waktu', 'No Transaksi', 'Kasir', 'Meja', 'Jenis', 'Total (Rp)', 'Metode', 'Items']),
+    ...orders.map((o) => buildCsvRow(orderToRow(o))),
+  ];
+
+  return lines.join('\r\n');
+}
+
+// ─── Export & Share ─────────────────────────────────────────────────────────────
+
+export async function exportAndShareCsv(
+  shift: ShiftData,
   orders: Order[],
-  shift?: ShiftData
-): Promise<{ success: boolean; message: string }> {
-  if (!SHEETS_WEBHOOK_URL.includes('script.google.com')) {
-    return {
-      success: false,
-      message: 'URL Google Sheets belum dikonfigurasi. Hubungi owner untuk setup.',
-    };
-  }
-
+  mode: 'full' | 'transactions' = 'full'
+): Promise<void> {
   try {
-    const rows: (string | number)[][] = orders.map(orderToRow);
-    if (shift) rows.push(shiftToSummaryRow(shift));
+    const csv =
+      mode === 'full'
+        ? buildShiftSummaryCsv(shift, orders)
+        : buildTransactionsCsv(orders);
 
-    const res = await fetch(SHEETS_WEBHOOK_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rows }),
+    const dateStr = new Date()
+      .toLocaleDateString('id-ID', { year: 'numeric', month: '2-digit', day: '2-digit' })
+      .replace(/\//g, '-');
+    const fileName = `rekap_${shift.shiftId}_${dateStr}.csv`;
+
+    // Simpan ke cache dir (bisa di-share)
+    const fileUri = FileSystem.cacheDirectory + fileName;
+    await FileSystem.writeAsStringAsync(fileUri, csv, {
+      encoding: FileSystem.EncodingType.UTF8,
     });
 
-    if (!res.ok) {
-      const txt = await res.text();
-      return { success: false, message: `HTTP ${res.status}: ${txt.slice(0, 80)}` };
+    // Cek apakah sharing tersedia
+    const canShare = await Sharing.isAvailableAsync();
+    if (!canShare) {
+      Alert.alert(
+        'Tidak Dapat Share',
+        `File disimpan di:\n${fileUri}\n\nBuka file manager untuk mengaksesnya.`
+      );
+      return;
     }
 
-    const json = await res.json();
-    if (json.ok) {
-      return { success: true, message: `${rows.length} baris berhasil dikirim ke Sheets.` };
-    }
-    return { success: false, message: 'Respons tidak valid dari server.' };
+    // Buka sheet share (WA, Gmail, Drive, Download, dsb)
+    await Sharing.shareAsync(fileUri, {
+      mimeType: 'text/csv',
+      dialogTitle: 'Bagikan Rekap Transaksi',
+      UTI: 'public.comma-separated-values-text',
+    });
   } catch (err: any) {
-    return { success: false, message: err?.message || 'Gagal terhubung ke internet.' };
+    Alert.alert('Gagal Export', err?.message || 'Terjadi kesalahan saat membuat file rekap.');
   }
 }
 
-/** Helper: tampilkan konfirmasi + kirim */
-export async function promptAndSync(orders: Order[], shift?: ShiftData) {
-  if (orders.length === 0) {
-    Alert.alert('Tidak Ada Data', 'Belum ada transaksi untuk dikirim.');
-    return;
-  }
-
-  if (!SHEETS_WEBHOOK_URL.includes('script.google.com')) {
+/** Shortcut untuk ShiftReportScreen */
+export async function promptAndSync(shift: ShiftData, orders: Order[]): Promise<void> {
+  return new Promise((resolve) => {
     Alert.alert(
-      'Belum Dikonfigurasi',
-      'URL Google Sheets Apps Script belum diisi.\n\nSetup:\n1. Buka sheets.new\n2. Extensions > Apps Script\n3. Paste script doPost\n4. Deploy sebagai Web App\n5. Isi SHEETS_WEBHOOK_URL di src/utils/sheetsSync.ts',
+      '📊 Export Rekapitulasi',
+      'Pilih format laporan yang ingin dibagikan (WA, Email, Google Drive, dll):',
       [
-        { text: 'Buka Google Sheets', onPress: () => Linking.openURL('https://sheets.new') },
-        { text: 'OK' },
+        {
+          text: 'Rekap Lengkap (CSV)',
+          onPress: () => exportAndShareCsv(shift, orders, 'full').then(resolve),
+        },
+        {
+          text: 'Transaksi Saja (CSV)',
+          onPress: () => exportAndShareCsv(shift, orders, 'transactions').then(resolve),
+        },
+        { text: 'Batal', style: 'cancel', onPress: () => resolve() },
       ]
     );
-    return;
-  }
-
-  const result = await syncToSheets(orders, shift);
-  Alert.alert(
-    result.success ? 'Berhasil Tersinkron' : 'Gagal Sinkronisasi',
-    result.message
-  );
+  });
 }

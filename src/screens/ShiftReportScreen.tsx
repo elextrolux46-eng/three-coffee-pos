@@ -123,7 +123,7 @@ export const ShiftReportScreen: React.FC = () => {
   };
 
   const handleSyncSheets = async () => {
-    await promptAndSync(completedOrders, currentShift);
+    await promptAndSync(currentShift, completedOrders);
   };
 
   const handleCloseShift = () => {
@@ -394,8 +394,8 @@ export const ShiftReportScreen: React.FC = () => {
           </View>
           {isOwner && (
             <TouchableOpacity style={styles.btnSyncSheets} onPress={handleSyncSheets}>
-              <MaterialCommunityIcons name="google-spreadsheet" size={18} color="#FFFFFF" />
-              <Text style={styles.btnActionText}>Sinkron ke Google Sheets</Text>
+              <MaterialCommunityIcons name="file-export" size={18} color="#FFFFFF" />
+              <Text style={styles.btnActionText}>Export Rekap (CSV / WA)</Text>
             </TouchableOpacity>
           )}
         </View>
