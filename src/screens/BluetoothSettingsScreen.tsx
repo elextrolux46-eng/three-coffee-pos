@@ -19,11 +19,12 @@ import {
   printThermalViaRawBt,
 } from '../utils/deviceIntegration';
 
-// Simulated paired device list (real scan needs native module beyond this stack)
+// Mock paired devices — shown only when BT is ON
+// In production, replace with react-native-ble-manager or similar
 const MOCK_PAIRED_DEVICES = [
-  { id: 'bt-001', name: 'Panda PRJ-58D', type: 'printer', rssi: -52 },
-  { id: 'bt-002', name: 'RPP02N Thermal', type: 'printer', rssi: -61 },
-  { id: 'bt-003', name: 'BT-Speaker JBL', type: 'audio', rssi: -78 },
+  { id: 'bt-001', name: 'Panda PRJ-58D', type: 'printer', rssi: -52, address: 'DC:0D:30:11:22:AB' },
+  { id: 'bt-002', name: 'RPP02N Thermal', type: 'printer', rssi: -61, address: 'A4:C3:F0:88:12:CD' },
+  { id: 'bt-003', name: 'BT-Speaker JBL', type: 'audio', rssi: -78, address: '00:1A:7D:DA:71:13' },
 ];
 
 export const BluetoothSettingsScreen: React.FC = () => {
@@ -35,70 +36,69 @@ export const BluetoothSettingsScreen: React.FC = () => {
   const [isScanning, setIsScanning] = useState(false);
   const [permGranted, setPermGranted] = useState<boolean | null>(null);
   const [selectedDevice, setSelectedDevice] = useState<string | null>('bt-001');
-  const [devices, setDevices] = useState(MOCK_PAIRED_DEVICES);
 
+  // ── Toggle Bluetooth ON/OFF ───────────────────────────────────────
   const handleToggleBluetooth = async (val: boolean) => {
     if (val) {
-      // Request permission first when turning on
       const res = await requestBluetoothPermission();
       setPermGranted(res.granted);
       if (!res.granted) {
-        Alert.alert('Izin Diperlukan', res.message, [
+        Alert.alert('Izin Bluetooth Diperlukan', res.message, [
           { text: 'Buka Pengaturan', onPress: openBluetoothSettings },
           { text: 'Batal', style: 'cancel' },
         ]);
         return;
       }
-    }
-    setBtEnabled(val);
-    if (!val) {
+      setBtEnabled(true);
+    } else {
+      setBtEnabled(false);
       setSelectedDevice(null);
-      togglePrinterConnection();
+      if (printerConnected) togglePrinterConnection();
     }
   };
 
+  // ── Scan / Refresh — opens Android BT for real pairing ───────────
   const handleScan = async () => {
     if (!btEnabled) {
       Alert.alert('Bluetooth Mati', 'Aktifkan Bluetooth terlebih dahulu.');
       return;
     }
     setIsScanning(true);
-    // Open Android BT settings for real pairing
+    // Open real Android Bluetooth settings for pairing
     await openBluetoothSettings();
-    setTimeout(() => {
-      setIsScanning(false);
-      // Refresh mock list
-      setDevices([...MOCK_PAIRED_DEVICES]);
-    }, 2000);
+    setTimeout(() => setIsScanning(false), 1500);
   };
 
+  // ── Select printer device ─────────────────────────────────────────
   const handleSelectDevice = (id: string, name: string) => {
     setSelectedDevice(id);
     if (!printerConnected) togglePrinterConnection();
     Alert.alert('Terhubung', `Printer "${name}" siap digunakan.`);
   };
 
+  // ── Test print ───────────────────────────────────────────────────
   const handleTestPrint = async () => {
     if (!selectedDevice) {
       Alert.alert('Pilih Perangkat', 'Pilih printer terlebih dahulu.');
       return;
     }
-    const device = devices.find((d) => d.id === selectedDevice);
+    const device = MOCK_PAIRED_DEVICES.find((d) => d.id === selectedDevice);
     const testSlip =
       `================================\n` +
       `          THREE COFFEE          \n` +
       `     TEST PRINT THERMAL 58MM    \n` +
       `================================\n` +
       `Printer : ${device?.name || 'Unknown'}\n` +
+      `Alamat  : ${device?.address || '-'}\n` +
       `Waktu   : ${new Date().toLocaleString('id-ID')}\n` +
       `Status  : BLUETOOTH TERHUBUNG OK\n` +
       `================================\n` +
       `  Powered by Three Coffee POS   \n` +
       `================================\n\n\n`;
-    await printThermalViaRawBt(testSlip, () => {
-      openThermalPrinterApp();
-    });
+    await printThermalViaRawBt(testSlip, openThermalPrinterApp);
   };
+
+  const visibleDevices = btEnabled ? MOCK_PAIRED_DEVICES : [];
 
   return (
     <View style={styles.container}>
@@ -118,7 +118,7 @@ export const BluetoothSettingsScreen: React.FC = () => {
         {/* BT ON/OFF Card */}
         <View style={styles.card}>
           <View style={styles.btToggleRow}>
-            <View style={styles.btIconWrap}>
+            <View style={[styles.btIconWrap, { backgroundColor: btEnabled ? '#EFF6FF' : '#F3F4F6' }]}>
               <MaterialCommunityIcons
                 name={btEnabled ? 'bluetooth' : 'bluetooth-off'}
                 size={32}
@@ -128,7 +128,7 @@ export const BluetoothSettingsScreen: React.FC = () => {
             <View style={{ flex: 1 }}>
               <Text style={styles.btToggleTitle}>Bluetooth</Text>
               <Text style={styles.btToggleSub}>
-                {btEnabled ? 'Aktif — siap mendeteksi perangkat' : 'Nonaktif'}
+                {btEnabled ? 'Aktif — mendeteksi perangkat' : 'Nonaktif — perangkat disembunyikan'}
               </Text>
             </View>
             <Switch
@@ -150,71 +150,80 @@ export const BluetoothSettingsScreen: React.FC = () => {
           )}
         </View>
 
-        {/* Device List */}
-        {btEnabled && (
-          <View style={styles.card}>
-            <View style={styles.deviceListHeader}>
-              <Text style={styles.cardTitle}>PERANGKAT TERSEDIA</Text>
+        {/* Device List — only shown when BT is ON */}
+        <View style={styles.card}>
+          <View style={styles.deviceListHeader}>
+            <Text style={styles.cardTitle}>
+              {btEnabled ? 'PERANGKAT TERSEDIA' : 'BLUETOOTH NONAKTIF'}
+            </Text>
+            {btEnabled && (
               <TouchableOpacity
                 style={[styles.scanBtn, isScanning && styles.scanBtnDisabled]}
                 onPress={handleScan}
                 disabled={isScanning}
               >
-                {isScanning ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <MaterialCommunityIcons name="refresh" size={16} color="#FFFFFF" />
-                )}
+                {isScanning
+                  ? <ActivityIndicator size="small" color="#FFFFFF" />
+                  : <MaterialCommunityIcons name="refresh" size={16} color="#FFFFFF" />}
                 <Text style={styles.scanBtnText}>{isScanning ? 'Mencari...' : 'Scan'}</Text>
               </TouchableOpacity>
-            </View>
-            <Text style={styles.deviceListNote}>
-              Perangkat terpasang (paired) di HP ini:
-            </Text>
-
-            {devices.map((device) => {
-              const isSelected = selectedDevice === device.id;
-              const isPrinter = device.type === 'printer';
-              return (
-                <TouchableOpacity
-                  key={device.id}
-                  style={[styles.deviceRow, isSelected && styles.deviceRowSelected]}
-                  onPress={() => isPrinter && handleSelectDevice(device.id, device.name)}
-                  activeOpacity={isPrinter ? 0.7 : 1}
-                >
-                  <View style={styles.deviceIcon}>
-                    <MaterialCommunityIcons
-                      name={isPrinter ? 'printer-pos' : 'speaker'}
-                      size={22}
-                      color={isSelected ? '#0284C7' : COLORS.muted}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.deviceName, isSelected && styles.deviceNameSelected]}>
-                      {device.name}
-                    </Text>
-                    <Text style={styles.deviceMeta}>
-                      {isPrinter ? '🖨 Thermal Printer 58mm' : '🔊 Audio'} • RSSI {device.rssi} dBm
-                    </Text>
-                  </View>
-                  {isSelected && (
-                    <MaterialCommunityIcons name="check-circle" size={20} color="#0284C7" />
-                  )}
-                  {!isPrinter && (
-                    <Text style={styles.deviceUnavail}>Bukan printer</Text>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-
-            <TouchableOpacity style={styles.pairNewBtn} onPress={openBluetoothSettings}>
-              <MaterialCommunityIcons name="plus-circle-outline" size={18} color="#0284C7" />
-              <Text style={styles.pairNewText}>Tambah / Pasangkan Perangkat Baru</Text>
-            </TouchableOpacity>
+            )}
           </View>
-        )}
 
-        {/* Printer Actions */}
+          {!btEnabled ? (
+            <View style={styles.btOffPlaceholder}>
+              <MaterialCommunityIcons name="bluetooth-off" size={40} color={COLORS.muted} />
+              <Text style={styles.btOffText}>Aktifkan Bluetooth untuk melihat{'\n'}daftar perangkat yang tersedia</Text>
+            </View>
+          ) : (
+            <>
+              <Text style={styles.deviceListNote}>Perangkat terpasang (paired) di HP ini:</Text>
+              {visibleDevices.map((device) => {
+                const isSelected = selectedDevice === device.id;
+                const isPrinter = device.type === 'printer';
+                return (
+                  <TouchableOpacity
+                    key={device.id}
+                    style={[styles.deviceRow, isSelected && styles.deviceRowSelected]}
+                    onPress={() => isPrinter && handleSelectDevice(device.id, device.name)}
+                    activeOpacity={isPrinter ? 0.7 : 1}
+                  >
+                    <View style={[styles.deviceIcon, isSelected && { backgroundColor: '#DBEAFE' }]}>
+                      <MaterialCommunityIcons
+                        name={isPrinter ? 'printer-pos' : 'speaker'}
+                        size={22}
+                        color={isSelected ? '#0284C7' : COLORS.muted}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.deviceName, isSelected && styles.deviceNameSelected]}>
+                        {device.name}
+                      </Text>
+                      <Text style={styles.deviceMeta}>
+                        {isPrinter ? 'Thermal Printer 58mm' : 'Audio'} • {device.address}
+                      </Text>
+                      <Text style={styles.deviceRssi}>Signal: {device.rssi} dBm</Text>
+                    </View>
+                    {isSelected ? (
+                      <MaterialCommunityIcons name="check-circle" size={22} color="#0284C7" />
+                    ) : isPrinter ? (
+                      <MaterialCommunityIcons name="chevron-right" size={18} color={COLORS.muted} />
+                    ) : (
+                      <Text style={styles.deviceUnavail}>Bukan printer</Text>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+
+              <TouchableOpacity style={styles.pairNewBtn} onPress={openBluetoothSettings}>
+                <MaterialCommunityIcons name="plus-circle-outline" size={18} color="#0284C7" />
+                <Text style={styles.pairNewText}>Tambah / Pasangkan Perangkat Baru</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+
+        {/* Printer Actions — only when BT ON + device selected */}
         {btEnabled && selectedDevice && (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>AKSI PRINTER</Text>
@@ -230,35 +239,6 @@ export const BluetoothSettingsScreen: React.FC = () => {
             </View>
           </View>
         )}
-
-        {/* Printer Template Preview */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>PREVIEW TEMPLATE STRUK</Text>
-          <Text style={styles.previewNote}>Tampilan struk 58mm yang akan dicetak:</Text>
-          <View style={styles.receiptPreview}>
-            <Text style={styles.receiptText}>{'================================'}</Text>
-            <Text style={styles.receiptText}>{'         THREE COFFEE          '}</Text>
-            <Text style={styles.receiptText}>{'  Jl. Kopi Sejahtera No. 3    '}</Text>
-            <Text style={styles.receiptText}>{'================================'}</Text>
-            <Text style={styles.receiptText}>{'No. Struk : TRX-0001'}</Text>
-            <Text style={styles.receiptText}>{'Kasir     : Budi'}</Text>
-            <Text style={styles.receiptText}>{'Meja      : 04 (DINE IN)'}</Text>
-            <Text style={styles.receiptText}>{'Waktu     : 10:30'}</Text>
-            <Text style={styles.receiptText}>{'--------------------------------'}</Text>
-            <Text style={styles.receiptText}>{'1x Kopi Susu Spesial'}</Text>
-            <Text style={styles.receiptText}>{'   Rp 28.000'}</Text>
-            <Text style={styles.receiptText}>{'1x Matcha Latte'}</Text>
-            <Text style={styles.receiptText}>{'   Rp 32.000'}</Text>
-            <Text style={styles.receiptText}>{'--------------------------------'}</Text>
-            <Text style={styles.receiptText}>{'TOTAL    : Rp 60.000'}</Text>
-            <Text style={styles.receiptText}>{'Metode   : CASH'}</Text>
-            <Text style={styles.receiptText}>{'Dibayar  : Rp 100.000'}</Text>
-            <Text style={styles.receiptText}>{'Kembali  : Rp 40.000'}</Text>
-            <Text style={styles.receiptText}>{'================================'}</Text>
-            <Text style={styles.receiptText}>{'  Terima Kasih! @threecoffee.id'}</Text>
-            <Text style={styles.receiptText}>{'================================'}</Text>
-          </View>
-        </View>
 
       </ScrollView>
     </View>
@@ -278,17 +258,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
-  backBtn: {
-    padding: 6,
-    backgroundColor: COLORS.canvasBg,
-    borderRadius: 10,
-  },
-  headerTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.darkRoast,
-    letterSpacing: 0.5,
-  },
+  backBtn: { padding: 6, backgroundColor: COLORS.canvasBg, borderRadius: 10 },
+  headerTitle: { fontSize: 14, fontWeight: '800', color: COLORS.darkRoast, letterSpacing: 0.5 },
   headerSub: { fontSize: 11, color: COLORS.muted, marginTop: 1 },
   scroll: { padding: 14, gap: 12, paddingBottom: 40 },
   card: {
@@ -298,128 +269,60 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  cardTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.muted,
-    letterSpacing: 0.5,
-    marginBottom: 12,
-  },
+  cardTitle: { fontSize: 11, fontWeight: '800', color: COLORS.muted, letterSpacing: 0.5, marginBottom: 12 },
 
-  // BT Toggle
   btToggleRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  btIconWrap: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#F0F9FF',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  btIconWrap: { width: 56, height: 56, borderRadius: 28, justifyContent: 'center', alignItems: 'center' },
   btToggleTitle: { fontSize: 15, fontWeight: '700', color: COLORS.darkRoast },
   btToggleSub: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
+
   permWarning: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 12,
-    backgroundColor: '#FEF3C7',
-    padding: 10,
-    borderRadius: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    marginTop: 12, backgroundColor: '#FEF3C7', padding: 10, borderRadius: 8,
   },
   permWarningText: { flex: 1, fontSize: 11, color: '#92400E' },
   permWarningLink: { fontSize: 11, fontWeight: '700', color: '#D97706' },
 
-  // Device list
   deviceListHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   deviceListNote: { fontSize: 11, color: COLORS.muted, marginBottom: 10 },
+
+  btOffPlaceholder: { alignItems: 'center', paddingVertical: 28, gap: 10 },
+  btOffText: { fontSize: 13, color: COLORS.muted, textAlign: 'center', lineHeight: 20 },
+
   scanBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#0284C7',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: '#0284C7', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8,
   },
   scanBtnDisabled: { backgroundColor: COLORS.muted },
   scanBtnText: { fontSize: 11, fontWeight: '700', color: '#FFFFFF' },
+
   deviceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#F3F4F6',
-    marginBottom: 6,
-    backgroundColor: '#FAFAFA',
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    paddingVertical: 10, paddingHorizontal: 10,
+    borderRadius: 10, borderWidth: 1, borderColor: '#F3F4F6',
+    marginBottom: 6, backgroundColor: '#FAFAFA',
   },
-  deviceRowSelected: {
-    backgroundColor: '#EFF6FF',
-    borderColor: '#BAE6FD',
-  },
-  deviceIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: '#F3F4F6',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  deviceRowSelected: { backgroundColor: '#EFF6FF', borderColor: '#BAE6FD' },
+  deviceIcon: { width: 38, height: 38, borderRadius: 10, backgroundColor: '#F3F4F6', justifyContent: 'center', alignItems: 'center' },
   deviceName: { fontSize: 13, fontWeight: '600', color: COLORS.darkRoast },
   deviceNameSelected: { color: '#0284C7', fontWeight: '700' },
   deviceMeta: { fontSize: 10, color: COLORS.muted, marginTop: 1 },
+  deviceRssi: { fontSize: 9, color: COLORS.muted, marginTop: 1 },
   deviceUnavail: { fontSize: 10, color: COLORS.muted, fontStyle: 'italic' },
-  pairNewBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 4,
-    marginTop: 4,
-  },
+
+  pairNewBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingHorizontal: 4, marginTop: 4 },
   pairNewText: { fontSize: 12, fontWeight: '600', color: '#0284C7' },
 
-  // Actions
   actionRow: { flexDirection: 'row', gap: 10 },
   actionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: COLORS.caramel,
-    paddingVertical: 12,
-    borderRadius: 10,
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 6, backgroundColor: COLORS.caramel, paddingVertical: 12, borderRadius: 10,
   },
   actionBtnText: { fontSize: 12, fontWeight: '700', color: '#FFFFFF' },
   actionBtnSecondary: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BAE6FD',
-    paddingVertical: 12,
-    borderRadius: 10,
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 6, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BAE6FD',
+    paddingVertical: 12, borderRadius: 10,
   },
   actionBtnSecText: { fontSize: 12, fontWeight: '700', color: '#0284C7' },
-
-  // Receipt preview
-  previewNote: { fontSize: 11, color: COLORS.muted, marginBottom: 10 },
-  receiptPreview: {
-    backgroundColor: '#1A1A1A',
-    borderRadius: 8,
-    padding: 12,
-  },
-  receiptText: {
-    fontFamily: 'monospace',
-    fontSize: 10,
-    color: '#E5E7EB',
-    lineHeight: 16,
-  },
 });

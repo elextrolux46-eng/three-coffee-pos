@@ -13,11 +13,15 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { COLORS } from '../constants/theme';
 import { usePosStore } from '../store/usePosStore';
 import { sendToWhatsApp, printThermalViaRawBt } from '../utils/deviceIntegration';
+import { promptAndSync } from '../utils/sheetsSync';
 
 export const ShiftReportScreen: React.FC = () => {
   const setScreen = usePosStore((s) => s.setScreen);
   const currentShift = usePosStore((s) => s.currentShift);
   const addCashMovement = usePosStore((s) => s.addCashMovement);
+  const currentUser = usePosStore((s) => s.currentUser);
+  const completedOrders = usePosStore((s) => s.completedOrders);
+  const isOwner = currentUser.role === 'OWNER';
 
   // Cash count physical input state
   const totalCashOut = currentShift.cashMovements
@@ -116,6 +120,10 @@ export const ShiftReportScreen: React.FC = () => {
       `--------------------------------\n` +
       `_Laporan otomatis sistem POS Three Coffee_`;
     await sendToWhatsApp(waText);
+  };
+
+  const handleSyncSheets = async () => {
+    await promptAndSync(completedOrders, currentShift);
   };
 
   const handleCloseShift = () => {
@@ -384,6 +392,12 @@ export const ShiftReportScreen: React.FC = () => {
               <Text style={styles.btnActionText}>Tutup Shift</Text>
             </TouchableOpacity>
           </View>
+          {isOwner && (
+            <TouchableOpacity style={styles.btnSyncSheets} onPress={handleSyncSheets}>
+              <MaterialCommunityIcons name="google-spreadsheet" size={18} color="#FFFFFF" />
+              <Text style={styles.btnActionText}>Sinkron ke Google Sheets</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
 
@@ -815,6 +829,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#16A34A',
     paddingVertical: 12,
     borderRadius: 8,
+  },
+  btnSyncSheets: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#1A73E8',
+    paddingVertical: 12,
+    borderRadius: 8,
+    marginTop: 8,
   },
   btnCloseShift: {
     flex: 1,
