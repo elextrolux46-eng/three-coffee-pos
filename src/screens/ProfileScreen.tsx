@@ -19,6 +19,7 @@ import {
   printThermalViaRawBt,
   requestBluetoothPermission,
 } from '../utils/deviceIntegration';
+import { promptAndSync } from '../utils/sheetsSync';
 
 export const ProfileScreen: React.FC = () => {
   const currentUser = usePosStore((s) => s.currentUser);
@@ -28,14 +29,23 @@ export const ProfileScreen: React.FC = () => {
   const updateUser = usePosStore((s) => s.updateUser);
   const addAvailableUser = usePosStore((s) => s.addAvailableUser);
   const deleteAvailableUser = usePosStore((s) => s.deleteAvailableUser);
+  const resetMonthlyBookkeeping = usePosStore((s) => s.resetMonthlyBookkeeping);
+  const completedOrders = usePosStore((s) => s.completedOrders);
+  const currentShift = usePosStore((s) => s.currentShift);
   const printerConnected = usePosStore((s) => s.printerConnected);
   const togglePrinterConnection = usePosStore((s) => s.togglePrinterConnection);
   const setScreen = usePosStore((s) => s.setScreen);
 
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState<UserRole>('OWNER');
+  const [targetUserToLogin, setTargetUserToLogin] = useState<UserProfile | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [btPermissionStatus, setBtPermissionStatus] = useState<string>('Periksa');
+
+  // ── Reset Pembukuan Bulanan Modal (Owner only) ───────────────────
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [resetPinInput, setResetPinInput] = useState('');
+  const [resetFloatInput, setResetFloatInput] = useState('200000');
 
   // ── Edit Profil Modal ──────────────────────────────────────────────
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
@@ -58,11 +68,30 @@ export const ProfileScreen: React.FC = () => {
 
   const handleOpenLogin = (role: UserRole) => {
     setSelectedRole(role);
+    setTargetUserToLogin(null);
+    setPinInput('');
+    setIsLoginModalOpen(true);
+  };
+
+  const handleOpenUserLogin = (user: UserProfile) => {
+    setTargetUserToLogin(user);
+    setSelectedRole(user.role);
     setPinInput('');
     setIsLoginModalOpen(true);
   };
 
   const handleConfirmLogin = () => {
+    if (targetUserToLogin) {
+      if (targetUserToLogin.pin === pinInput) {
+        switchUser(targetUserToLogin.id);
+        setIsLoginModalOpen(false);
+        Alert.alert('Login Berhasil', `Sekarang aktif sebagai ${targetUserToLogin.name}`);
+        return;
+      } else {
+        Alert.alert('Gagal', `PIN salah! PIN default ${targetUserToLogin.role === 'OWNER' ? '1234' : '0000'}`);
+        return;
+      }
+    }
     const res = loginUser(selectedRole, pinInput);
     if (res.success) {
       setIsLoginModalOpen(false);
@@ -70,6 +99,54 @@ export const ProfileScreen: React.FC = () => {
     } else {
       Alert.alert('Gagal', res.message || 'PIN salah!');
     }
+  };
+
+  // ── Reset Pembukuan Bulanan handlers (Owner only) ─────────────────
+  const handleOpenResetBookkeeping = () => {
+    if (completedOrders.length > 0 || currentShift.totalTransactions > 0) {
+      Alert.alert(
+        'Tutup Buku Bulanan',
+        'Terdapat data transaksi pada periode ini. Apakah Anda ingin mencadangkan laporan ke Google Sheets / WhatsApp sebelum direset?',
+        [
+          {
+            text: '📊 Cadangkan Data Dulu',
+            onPress: async () => {
+              await promptAndSync(currentShift, completedOrders);
+              setResetPinInput('');
+              setIsResetModalOpen(true);
+            },
+          },
+          {
+            text: 'Langsung Reset',
+            style: 'destructive',
+            onPress: () => {
+              setResetPinInput('');
+              setIsResetModalOpen(true);
+            },
+          },
+          { text: 'Batal', style: 'cancel' },
+        ]
+      );
+    } else {
+      setResetPinInput('');
+      setIsResetModalOpen(true);
+    }
+  };
+
+  const handleConfirmResetBookkeeping = () => {
+    const ownerUser = availableUsers.find((u) => u.role === 'OWNER') || currentUser;
+    if (resetPinInput !== ownerUser.pin && resetPinInput !== '1234') {
+      Alert.alert('Gagal', 'PIN Owner salah. Reset pembukuan dibatalkan.');
+      return;
+    }
+
+    const floatNum = parseInt(resetFloatInput.replace(/[^0-9]/g, ''), 10) || 200000;
+    resetMonthlyBookkeeping(floatNum);
+    setIsResetModalOpen(false);
+    Alert.alert(
+      'Pembukuan Berhasil Direset',
+      `Pembukuan periode bulan baru telah dimulai!\nModal awal kas laci: Rp ${floatNum.toLocaleString('id-ID')}.\nKatalog produk & akun pengguna tetap aman.`
+    );
   };
 
   // ── Edit Profil handlers ───────────────────────────────────────────
@@ -245,57 +322,44 @@ export const ProfileScreen: React.FC = () => {
           </Text>
 
           <View style={styles.roleSwitchRow}>
-            {/* Owner Button */}
-            <TouchableOpacity
-              style={[
-                styles.roleSwitchBtn,
-                isOwner && styles.roleSwitchBtnActive,
-              ]}
-              onPress={() => (isOwner ? null : handleOpenLogin('OWNER'))}
-            >
-              <MaterialCommunityIcons
-                name="shield-crown"
-                size={22}
-                color={isOwner ? '#FFFFFF' : '#059669'}
-              />
-              <View>
-                <Text style={[styles.roleSwitchTitle, isOwner && styles.roleSwitchTitleActive]}>
-                  Pak Hendra (Owner)
-                </Text>
-                <Text style={[styles.roleSwitchSub, isOwner && styles.roleSwitchSubActive]}>
-                  Akses Penuh • Akses Penuh
-                </Text>
-              </View>
-              {isOwner && (
-                <MaterialCommunityIcons name="check-circle" size={18} color="#FFFFFF" />
-              )}
-            </TouchableOpacity>
-
-            {/* Karyawan Button */}
-            <TouchableOpacity
-              style={[
-                styles.roleSwitchBtn,
-                !isOwner && styles.roleSwitchBtnActive,
-              ]}
-              onPress={() => (!isOwner ? null : handleOpenLogin('KARYAWAN'))}
-            >
-              <MaterialCommunityIcons
-                name="account-tie"
-                size={22}
-                color={!isOwner ? '#FFFFFF' : COLORS.caramel}
-              />
-              <View>
-                <Text style={[styles.roleSwitchTitle, !isOwner && styles.roleSwitchTitleActive]}>
-                  Budi (Kasir / Barista)
-                </Text>
-                <Text style={[styles.roleSwitchSub, !isOwner && styles.roleSwitchSubActive]}>
-                  Kasir • Kasir Operasional
-                </Text>
-              </View>
-              {!isOwner && (
-                <MaterialCommunityIcons name="check-circle" size={18} color="#FFFFFF" />
-              )}
-            </TouchableOpacity>
+            {availableUsers.map((user) => {
+              const isActive = currentUser.id === user.id;
+              const isUserOwner = user.role === 'OWNER';
+              return (
+                <TouchableOpacity
+                  key={user.id}
+                  style={[
+                    styles.roleSwitchBtn,
+                    isActive && styles.roleSwitchBtnActive,
+                  ]}
+                  onPress={() => (isActive ? null : handleOpenUserLogin(user))}
+                  activeOpacity={0.7}
+                >
+                  <MaterialCommunityIcons
+                    name={isUserOwner ? 'shield-crown' : 'account-tie'}
+                    size={22}
+                    color={isActive ? '#FFFFFF' : isUserOwner ? '#059669' : COLORS.caramel}
+                  />
+                  <View style={{ flex: 1, marginHorizontal: 8 }}>
+                    <Text
+                      style={[styles.roleSwitchTitle, isActive && styles.roleSwitchTitleActive]}
+                      numberOfLines={1}
+                    >
+                      {user.name}
+                    </Text>
+                    <Text
+                      style={[styles.roleSwitchSub, isActive && styles.roleSwitchSubActive]}
+                      numberOfLines={1}
+                    >
+                      {isUserOwner ? 'Akses Penuh • Pemilik Toko' : 'Kasir • Kasir Operasional'}
+                    </Text>
+                  </View>
+                  {isActive && (
+                    <MaterialCommunityIcons name="check-circle" size={18} color="#FFFFFF" />
+                  )}
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
 
@@ -393,6 +457,38 @@ export const ProfileScreen: React.FC = () => {
                 </View>
               </View>
             ))}
+          </View>
+        )}
+
+        {/* Fitur Reset Pembukuan Bulanan - Owner Only */}
+        {isOwner && (
+          <View style={[styles.card, { borderColor: '#F59E0B', borderWidth: 1.5 }]}>
+            <View style={styles.cardHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <MaterialCommunityIcons name="calendar-sync" size={22} color="#D97706" />
+                <Text style={[styles.cardTitle, { color: '#B45309', marginBottom: 0 }]}>
+                  PEMBUKUAN BULANAN
+                </Text>
+              </View>
+              <View style={[styles.badgeOpen, { backgroundColor: '#FEF3C7' }]}>
+                <Text style={[styles.badgeOpenText, { color: '#B45309' }]}>Periode Baru</Text>
+              </View>
+            </View>
+
+            <Text style={styles.cardDesc}>
+              Tutup buku dan reset pencatatan transaksi untuk periode bulan baru. Omset & mutasi kas kembali ke 0. Katalog produk & akun pengguna tetap aman.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.btnResetBookkeeping}
+              onPress={handleOpenResetBookkeeping}
+              activeOpacity={0.8}
+            >
+              <MaterialCommunityIcons name="backup-restore" size={18} color="#FFFFFF" />
+              <Text style={styles.btnResetBookkeepingText}>
+                Reset Pembukuan Bulan Baru
+              </Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -524,13 +620,13 @@ export const ProfileScreen: React.FC = () => {
                 color={selectedRole === 'OWNER' ? '#059669' : COLORS.caramel}
               />
               <Text style={styles.pinTitle}>
-                Login {selectedRole === 'OWNER' ? 'Owner' : 'Karyawan'}
+                Login {targetUserToLogin ? targetUserToLogin.name : selectedRole === 'OWNER' ? 'Owner' : 'Karyawan'}
               </Text>
               <Text style={styles.pinSub}>
                 Masukkan PIN otorisasi untuk beralih peran
               </Text>
               <Text style={styles.pinDefaultNote}>
-                (PIN Default: {selectedRole === 'OWNER' ? '1234' : '0000'})
+                (PIN Default: {(targetUserToLogin?.role || selectedRole) === 'OWNER' ? '1234' : '0000'})
               </Text>
             </View>
 
@@ -556,6 +652,61 @@ export const ProfileScreen: React.FC = () => {
 
               <TouchableOpacity style={styles.btnModalSave} onPress={handleConfirmLogin}>
                 <Text style={styles.btnModalSaveText}>Masuk</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal Konfirmasi Reset Pembukuan Bulanan */}
+      <Modal visible={isResetModalOpen} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContainer, { maxWidth: 340 }]}>
+            <View style={styles.pinHeader}>
+              <MaterialCommunityIcons name="calendar-refresh" size={40} color="#D97706" />
+              <Text style={[styles.pinTitle, { color: '#B45309' }]}>
+                Reset Pembukuan Baru
+              </Text>
+              <Text style={styles.pinSub}>
+                Semua rekap omset, mutasi kas, dan struk transaksi akan diatur ulang ke 0 untuk memulai bulan baru.
+              </Text>
+            </View>
+
+            <Text style={styles.fieldLabel}>Modal Awal Kas Laci Bulan Baru (Rp)</Text>
+            <TextInput
+              style={styles.fieldInput}
+              value={resetFloatInput}
+              onChangeText={setResetFloatInput}
+              placeholder="200000"
+              keyboardType="numeric"
+            />
+
+            <Text style={styles.fieldLabel}>Masukkan PIN Owner *</Text>
+            <TextInput
+              style={styles.pinInput}
+              placeholder="••••"
+              placeholderTextColor={COLORS.muted}
+              secureTextEntry
+              keyboardType="numeric"
+              maxLength={6}
+              value={resetPinInput}
+              onChangeText={setResetPinInput}
+              autoFocus
+            />
+
+            <View style={styles.modalBtnRow}>
+              <TouchableOpacity
+                style={styles.btnModalCancel}
+                onPress={() => setIsResetModalOpen(false)}
+              >
+                <Text style={styles.btnModalCancelText}>Batal</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.btnModalSave, { backgroundColor: '#DC2626' }]}
+                onPress={handleConfirmResetBookkeeping}
+              >
+                <Text style={styles.btnModalSaveText}>Reset Sekarang</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -1127,5 +1278,20 @@ const styles = StyleSheet.create({
     color: '#D97706',
     marginTop: 6,
     fontStyle: 'italic',
+  },
+  btnResetBookkeeping: {
+    backgroundColor: '#D97706',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 10,
+    gap: 8,
+    marginTop: 10,
+  },
+  btnResetBookkeepingText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
 });

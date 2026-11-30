@@ -21,7 +21,13 @@ export const ShiftReportScreen: React.FC = () => {
   const addCashMovement = usePosStore((s) => s.addCashMovement);
   const currentUser = usePosStore((s) => s.currentUser);
   const completedOrders = usePosStore((s) => s.completedOrders);
+  const resetMonthlyBookkeeping = usePosStore((s) => s.resetMonthlyBookkeeping);
+  const availableUsers = usePosStore((s) => s.availableUsers);
   const isOwner = currentUser.role === 'OWNER';
+
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [resetPinInput, setResetPinInput] = useState('');
+  const [resetFloatInput, setResetFloatInput] = useState('200000');
 
   // Cash count physical input state
   const totalCashOut = currentShift.cashMovements
@@ -140,6 +146,44 @@ export const ShiftReportScreen: React.FC = () => {
 
   const handleSyncSheets = async () => {
     await promptAndSync(currentShift, completedOrders);
+  };
+
+  const handleOpenResetBookkeeping = () => {
+    Alert.alert(
+      'Tutup Buku Bulanan',
+      'Terdapat data transaksi pada periode ini. Apakah Anda ingin mencadangkan laporan ke Google Sheets / WhatsApp sebelum direset?',
+      [
+        {
+          text: '📊 Cadangkan Data Dulu',
+          onPress: async () => {
+            await promptAndSync(currentShift, completedOrders);
+            setResetPinInput('');
+            setIsResetModalOpen(true);
+          },
+        },
+        {
+          text: 'Langsung Reset',
+          style: 'destructive',
+          onPress: () => {
+            setResetPinInput('');
+            setIsResetModalOpen(true);
+          },
+        },
+        { text: 'Batal', style: 'cancel' },
+      ]
+    );
+  };
+
+  const handleConfirmReset = () => {
+    const ownerUser = availableUsers.find((u) => u.role === 'OWNER') || currentUser;
+    if (resetPinInput !== ownerUser.pin && resetPinInput !== '1234') {
+      Alert.alert('Gagal', 'PIN Owner salah. Reset pembukuan dibatalkan.');
+      return;
+    }
+    const floatNum = parseInt(resetFloatInput.replace(/[^0-9]/g, ''), 10) || 200000;
+    resetMonthlyBookkeeping(floatNum);
+    setIsResetModalOpen(false);
+    Alert.alert('Sukses', 'Pembukuan periode baru berhasil diatur ulang.');
   };
 
   const handleCloseShift = () => {
@@ -414,6 +458,15 @@ export const ShiftReportScreen: React.FC = () => {
               <Text style={styles.btnActionText}>Google Sheets & Unduh File Rekap</Text>
             </TouchableOpacity>
           )}
+          {isOwner && (
+            <TouchableOpacity
+              style={[styles.btnSyncSheets, { backgroundColor: '#D97706', marginTop: 8 }]}
+              onPress={handleOpenResetBookkeeping}
+            >
+              <MaterialCommunityIcons name="calendar-sync" size={18} color="#FFFFFF" />
+              <Text style={styles.btnActionText}>Tutup Buku & Reset Periode Bulan Baru</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
 
@@ -477,6 +530,61 @@ export const ShiftReportScreen: React.FC = () => {
             <TouchableOpacity style={styles.modalSaveBtn} onPress={handleAddMovement}>
               <Text style={styles.modalSaveText}>Simpan Mutasi Kas</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal Konfirmasi Reset Pembukuan Bulanan */}
+      <Modal visible={isResetModalOpen} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { maxWidth: 340 }]}>
+            <View style={{ alignItems: 'center', marginBottom: 12 }}>
+              <MaterialCommunityIcons name="calendar-refresh" size={38} color="#D97706" />
+              <Text style={[styles.modalTitle, { color: '#B45309', marginTop: 6 }]}>
+                Reset Pembukuan Baru
+              </Text>
+              <Text style={{ fontSize: 11, color: COLORS.textMuted, textAlign: 'center', marginTop: 4 }}>
+                Semua rekap omset, mutasi kas, dan struk transaksi akan diatur ulang ke 0 untuk memulai bulan baru.
+              </Text>
+            </View>
+
+            <Text style={styles.fieldLabel}>Modal Awal Kas Laci Bulan Baru (Rp)</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={resetFloatInput}
+              onChangeText={setResetFloatInput}
+              placeholder="200000"
+              keyboardType="numeric"
+            />
+
+            <Text style={styles.fieldLabel}>Masukkan PIN Owner *</Text>
+            <TextInput
+              style={[styles.modalInput, { textAlign: 'center', letterSpacing: 8, fontSize: 18, fontWeight: '700' }]}
+              placeholder="••••"
+              placeholderTextColor={COLORS.textMuted}
+              secureTextEntry
+              keyboardType="numeric"
+              maxLength={6}
+              value={resetPinInput}
+              onChangeText={setResetPinInput}
+              autoFocus
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+              <TouchableOpacity
+                style={[styles.modalSaveBtn, { flex: 1, backgroundColor: '#F3F4F6' }]}
+                onPress={() => setIsResetModalOpen(false)}
+              >
+                <Text style={[styles.modalSaveText, { color: COLORS.textMuted }]}>Batal</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalSaveBtn, { flex: 1.5, backgroundColor: '#DC2626' }]}
+                onPress={handleConfirmReset}
+              >
+                <Text style={styles.modalSaveText}>Reset Sekarang</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>

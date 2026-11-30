@@ -87,6 +87,7 @@ interface PosState {
 
   // Shift & Cash Actions
   addCashMovement: (type: 'CASH_IN' | 'CASH_OUT', category: string, amount: number, note: string) => void;
+  resetMonthlyBookkeeping: (newOpeningCashFloat?: number) => void;
 }
 
 const DEFAULT_USERS: UserProfile[] = [
@@ -178,10 +179,13 @@ export const usePosStore = create<PosState>()(
       const updated = state.availableUsers.map((u) =>
         u.id === id ? { ...u, ...updates } : u
       );
-      const isCurrent = state.currentUser.id === id;
+      const isCurrent = state.currentUser.id === id || (updates.role && state.currentUser.role === updates.role);
+      const updatedCurrent = isCurrent
+        ? { ...state.currentUser, ...updates }
+        : state.currentUser;
       return {
         availableUsers: updated,
-        currentUser: isCurrent ? { ...state.currentUser, ...updates } : state.currentUser,
+        currentUser: updatedCurrent,
         cashierName:
           isCurrent && updates.name ? updates.name : state.cashierName,
       };
@@ -443,6 +447,31 @@ export const usePosStore = create<PosState>()(
       },
     });
   },
+
+  resetMonthlyBookkeeping: (newOpeningCashFloat = 200000) => {
+    const now = new Date();
+    const yearMonth = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const newShiftId = `SFT-${yearMonth}01-01`;
+    const openTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const { currentUser } = get();
+
+    set({
+      completedOrders: [],
+      cart: [],
+      currentShift: {
+        shiftId: newShiftId,
+        cashierName: currentUser.name,
+        openedAt: openTime,
+        openingCashFloat: newOpeningCashFloat,
+        cashSales: 0,
+        qrisSales: 0,
+        bankTransferSales: 0,
+        totalTransactions: 0,
+        totalItemsSold: 0,
+        cashMovements: [],
+      },
+    });
+  },
     }),
     {
       name: 'three-coffee-pos-storage',
@@ -450,6 +479,7 @@ export const usePosStore = create<PosState>()(
       partialize: (state) => ({
         products: state.products,
         availableUsers: state.availableUsers,
+        currentUser: state.currentUser,
         completedOrders: state.completedOrders,
         currentShift: state.currentShift,
         tableNumber: state.tableNumber,
