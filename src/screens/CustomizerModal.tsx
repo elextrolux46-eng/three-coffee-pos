@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -68,6 +69,9 @@ export const CustomizerModal: React.FC = () => {
         <View style={styles.sheet}>
           {/* Header */}
           <View style={styles.header}>
+            {product.imageUri && (
+              <Image source={{ uri: product.imageUri }} style={styles.headerThumb} />
+            )}
             <View style={styles.headerLeft}>
               <View style={styles.badgeHeader}>
                 <MaterialCommunityIcons name="tune-variant" size={14} color={COLORS.caramel} />
@@ -297,6 +301,13 @@ const styles = StyleSheet.create({
   },
   headerLeft: {
     flex: 1,
+  },
+  headerThumb: {
+    width: 54,
+    height: 54,
+    borderRadius: 10,
+    marginRight: 12,
+    resizeMode: 'cover',
   },
   badgeHeader: {
     flexDirection: 'row',

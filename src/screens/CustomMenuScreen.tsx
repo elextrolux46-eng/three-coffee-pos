@@ -14,6 +14,7 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as MediaLibrary from 'expo-media-library';
 import { usePosStore } from '../store/usePosStore';
 import { COLORS } from '../constants/theme';
 import { Product } from '../types';
@@ -46,52 +47,79 @@ export const CustomMenuScreen: React.FC = () => {
   const [imageUri, setImageUri] = useState<string | undefined>(undefined);
 
   // ─── Image Picker ────────────────────────────────────────────────────────────
-  const handlePickImage = async () => {
+  const pickFromGallery = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      // Coba kamera sebagai fallback
-      const camPerm = await ImagePicker.requestCameraPermissionsAsync();
-      if (!camPerm.granted) {
-        Alert.alert('Izin Diperlukan', 'Izinkan akses galeri atau kamera untuk memilih foto menu.');
-        return;
-      }
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.7,
-      });
-      if (!result.canceled && result.assets[0]) {
-        await saveImageLocally(result.assets[0].uri);
-      }
+      Alert.alert('Izin Diperlukan', 'Izinkan akses galeri untuk memilih foto menu.');
       return;
     }
-
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.7,
+      quality: 0.75,
     });
     if (!result.canceled && result.assets[0]) {
       await saveImageLocally(result.assets[0].uri);
     }
   };
 
+  const pickFromCamera = async () => {
+    const camPerm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!camPerm.granted) {
+      Alert.alert('Izin Diperlukan', 'Izinkan akses kamera untuk mengambil foto menu.');
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.75,
+    });
+    if (!result.canceled && result.assets[0]) {
+      await saveImageLocally(result.assets[0].uri);
+    }
+  };
+
+  const handlePickImage = () => {
+    Alert.alert('Pilih Foto Menu', 'Ambil foto dari sumber:', [
+      { text: 'Galeri', onPress: pickFromGallery },
+      { text: 'Kamera', onPress: pickFromCamera },
+      { text: 'Batal', style: 'cancel' },
+    ]);
+  };
+
   const saveImageLocally = async (uri: string) => {
     try {
-      // Simpan ke folder permanen aplikasi
-      const dir = FileSystem.documentDirectory + 'menu_images/';
+      // Simpan ke folder permanen aplikasi: ThreeCoffeePOS/menu_images/
+      const dir = (FileSystem.documentDirectory || '') + 'ThreeCoffeePOS/menu_images/';
       const dirInfo = await FileSystem.getInfoAsync(dir);
       if (!dirInfo.exists) {
         await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
       }
-      const fileName = `menu_${Date.now()}.jpg`;
+      const safeSku = (sku || 'menu').replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase() || 'menu';
+      const fileName = `${safeSku}_${Date.now()}.jpg`;
       const destUri = dir + fileName;
       await FileSystem.copyAsync({ from: uri, to: destUri });
       setImageUri(destUri);
+
+      // Simpan juga salinan ke folder Galeri "ThreeCoffeePOS" jika diizinkan
+      try {
+        const mediaPerm = await MediaLibrary.requestPermissionsAsync();
+        if (mediaPerm.granted) {
+          const asset = await MediaLibrary.createAssetAsync(destUri);
+          const album = await MediaLibrary.getAlbumAsync('ThreeCoffeePOS');
+          if (album) {
+            await MediaLibrary.addAssetsToAlbumAsync([asset], album, false);
+          } else {
+            await MediaLibrary.createAlbumAsync('ThreeCoffeePOS', asset, false);
+          }
+        }
+      } catch {
+        // Non-fatal: foto sudah tersimpan di folder internal aplikasi
+      }
     } catch {
-      setImageUri(uri); // fallback pakai URI asli
+      setImageUri(uri);
     }
   };
 
@@ -346,9 +374,13 @@ export const CustomMenuScreen: React.FC = () => {
                 <Image source={{ uri: item.imageUri }} style={styles.cardThumb} />
               ) : (
                 <View style={styles.cardThumbPlaceholder}>
-                  <MaterialCommunityIcons name="coffee" size={22} color={COLORS.muted} />
+                  <MaterialCommunityIcons name="coffee-outline" size={24} color={COLORS.muted} />
+                  <Text style={{ fontSize: 10, color: COLORS.muted, marginLeft: 6 }}>
+                    Belum ada foto
+                  </Text>
                 </View>
               )}
+              <View style={styles.cardBody}>
               <View style={styles.cardHeader}>
                 <View style={styles.skuBadge}>
                   <Text style={styles.skuText}>{item.sku}</Text>
@@ -408,6 +440,7 @@ export const CustomMenuScreen: React.FC = () => {
                     <MaterialCommunityIcons name="trash-can-outline" size={14} color="#DC2626" />
                   </TouchableOpacity>
                 </View>
+              </View>
               </View>
             </View>
           );
@@ -793,13 +826,14 @@ const styles = StyleSheet.create({
   },
   cardThumb: {
     width: '100%',
-    height: 90,
+    height: 110,
     resizeMode: 'cover',
   },
   cardThumbPlaceholder: {
     width: '100%',
-    height: 60,
+    height: 52,
     backgroundColor: '#F3F4F6',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -807,11 +841,12 @@ const styles = StyleSheet.create({
     opacity: 0.6,
     backgroundColor: '#F9FAFB',
   },
+  cardBody: {
+    padding: 12,
+  },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    paddingTop: 8,
   },
   skuBadge: {
     width: 38,

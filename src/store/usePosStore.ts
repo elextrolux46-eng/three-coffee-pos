@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   CartItem,
   CartModifier,
@@ -102,7 +104,9 @@ const DEFAULT_USERS: UserProfile[] = [
   },
 ];
 
-export const usePosStore = create<PosState>((set, get) => ({
+export const usePosStore = create<PosState>()(
+  persist(
+    (set, get) => ({
   currentScreen: 'DASHBOARD',
   tableNumber: '04',
   orderType: 'DINE_IN',
@@ -439,4 +443,18 @@ export const usePosStore = create<PosState>((set, get) => ({
       },
     });
   },
-}));
+    }),
+    {
+      name: 'three-coffee-pos-storage',
+      storage: createJSONStorage(() => AsyncStorage),
+      partialize: (state) => ({
+        products: state.products,
+        availableUsers: state.availableUsers,
+        completedOrders: state.completedOrders,
+        currentShift: state.currentShift,
+        tableNumber: state.tableNumber,
+        orderType: state.orderType,
+      }),
+    }
+  )
+);

@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Alert,
   FlatList,
+  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -219,6 +220,17 @@ export const PosOrderLandscapeScreen: React.FC = () => {
             const isAvailable = item.isAvailable !== false;
             return (
               <View style={[styles.productCard, !isAvailable && { opacity: 0.6 }]}>
+                {item.imageUri ? (
+                  <Image source={{ uri: item.imageUri }} style={styles.cardThumb} />
+                ) : (
+                  <View style={styles.cardThumbPlaceholder}>
+                    <MaterialCommunityIcons
+                      name={item.category === 'BEST_COFFEE' ? 'coffee' : 'cup-water'}
+                      size={22}
+                      color={COLORS.caramel}
+                    />
+                  </View>
+                )}
                 <View style={styles.cardTopRow}>
                   <View style={styles.skuBadge}>
                     <Text style={styles.skuText}>{item.sku}</Text>
@@ -575,11 +587,27 @@ const styles = StyleSheet.create({
     flex: 1 / 3,
     backgroundColor: COLORS.white,
     borderRadius: 12,
-    padding: 10,
+    padding: 8,
     margin: 4,
     borderWidth: 1,
     borderColor: COLORS.border,
     justifyContent: 'space-between',
+  },
+  cardThumb: {
+    width: '100%',
+    height: 70,
+    borderRadius: 8,
+    resizeMode: 'cover',
+    marginBottom: 6,
+  },
+  cardThumbPlaceholder: {
+    width: '100%',
+    height: 44,
+    borderRadius: 8,
+    backgroundColor: '#FAF5F0',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 6,
   },
   cardTopRow: {
     flexDirection: 'row',

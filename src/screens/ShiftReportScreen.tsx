@@ -13,7 +13,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { COLORS } from '../constants/theme';
 import { usePosStore } from '../store/usePosStore';
 import { sendToWhatsApp, printThermalViaRawBt } from '../utils/deviceIntegration';
-import { promptAndSync } from '../utils/sheetsSync';
+import { promptAndSync, sendRekapFileViaWhatsApp } from '../utils/sheetsSync';
 
 export const ShiftReportScreen: React.FC = () => {
   const setScreen = usePosStore((s) => s.setScreen);
@@ -100,26 +100,42 @@ export const ShiftReportScreen: React.FC = () => {
   };
 
   const handleSendWaReport = async () => {
-    const waText =
-      `*LAPORAN TUTUP SHIFT - THREE COFFEE*\n` +
-      `--------------------------------\n` +
-      `Shift ID: ${currentShift.shiftId}\n` +
-      `Kasir: ${currentShift.cashierName}\n` +
-      `Buka: ${currentShift.openedAt} WIB\n\n` +
-      `*1. RINGKASAN PENJUALAN*\n` +
-      `- Tunai: Rp ${currentShift.cashSales.toLocaleString('id-ID')}\n` +
-      `- QRIS Fisik: Rp ${currentShift.qrisSales.toLocaleString('id-ID')}\n` +
-      `- Transfer Bank: Rp ${currentShift.bankTransferSales.toLocaleString('id-ID')}\n` +
-      `*Total Omset: Rp ${totalOmset.toLocaleString('id-ID')}* (${currentShift.totalTransactions} Trx)\n\n` +
-      `*2. REKAP KAS LACI*\n` +
-      `- Modal Awal: Rp ${currentShift.openingCashFloat.toLocaleString('id-ID')}\n` +
-      `- Kas Keluar (Petty): Rp ${totalCashOut.toLocaleString('id-ID')}\n` +
-      `- Kas Seharusnya: Rp ${expectedCashInDrawer.toLocaleString('id-ID')}\n` +
-      `- Kas Fisik Dihitung: Rp ${physicalCash.toLocaleString('id-ID')}\n` +
-      `- Selisih: Rp ${variance.toLocaleString('id-ID')} (${variance === 0 ? 'COCOK' : variance > 0 ? 'LEBIH' : 'KURANG'})\n` +
-      `--------------------------------\n` +
-      `_Laporan otomatis sistem POS Three Coffee_`;
-    await sendToWhatsApp(waText);
+    Alert.alert(
+      'Kirim Rekapitulasi ke WhatsApp',
+      'Pilih format pengiriman laporan:',
+      [
+        {
+          text: '📄 Kirim File Lengkap (.CSV)',
+          onPress: () => sendRekapFileViaWhatsApp(currentShift, completedOrders),
+        },
+        {
+          text: '💬 Kirim Pesan Teks Ringkas',
+          onPress: async () => {
+            const waText =
+              `*LAPORAN TUTUP SHIFT - THREE COFFEE*\n` +
+              `--------------------------------\n` +
+              `Shift ID: ${currentShift.shiftId}\n` +
+              `Kasir: ${currentShift.cashierName}\n` +
+              `Buka: ${currentShift.openedAt} WIB\n\n` +
+              `*1. RINGKASAN PENJUALAN*\n` +
+              `- Tunai: Rp ${currentShift.cashSales.toLocaleString('id-ID')}\n` +
+              `- QRIS Fisik: Rp ${currentShift.qrisSales.toLocaleString('id-ID')}\n` +
+              `- Transfer Bank: Rp ${currentShift.bankTransferSales.toLocaleString('id-ID')}\n` +
+              `*Total Omset: Rp ${totalOmset.toLocaleString('id-ID')}* (${currentShift.totalTransactions} Trx)\n\n` +
+              `*2. REKAP KAS LACI*\n` +
+              `- Modal Awal: Rp ${currentShift.openingCashFloat.toLocaleString('id-ID')}\n` +
+              `- Kas Keluar (Petty): Rp ${totalCashOut.toLocaleString('id-ID')}\n` +
+              `- Kas Seharusnya: Rp ${expectedCashInDrawer.toLocaleString('id-ID')}\n` +
+              `- Kas Fisik Dihitung: Rp ${physicalCash.toLocaleString('id-ID')}\n` +
+              `- Selisih: Rp ${variance.toLocaleString('id-ID')} (${variance === 0 ? 'COCOK' : variance > 0 ? 'LEBIH' : 'KURANG'})\n` +
+              `--------------------------------\n` +
+              `_Laporan otomatis sistem POS Three Coffee_`;
+            await sendToWhatsApp(waText);
+          },
+        },
+        { text: 'Batal', style: 'cancel' },
+      ]
+    );
   };
 
   const handleSyncSheets = async () => {
@@ -394,8 +410,8 @@ export const ShiftReportScreen: React.FC = () => {
           </View>
           {isOwner && (
             <TouchableOpacity style={styles.btnSyncSheets} onPress={handleSyncSheets}>
-              <MaterialCommunityIcons name="file-export" size={18} color="#FFFFFF" />
-              <Text style={styles.btnActionText}>Export Rekap (CSV / WA)</Text>
+              <MaterialCommunityIcons name="google-spreadsheet" size={18} color="#FFFFFF" />
+              <Text style={styles.btnActionText}>Google Sheets & Unduh File Rekap</Text>
             </TouchableOpacity>
           )}
         </View>
